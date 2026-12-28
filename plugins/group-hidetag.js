@@ -2,6 +2,8 @@ import {generateWAMessageFromContent} from "baileys";
 import * as fs from 'fs';
 
 const handler = async (m, {conn, text, participants, isOwner, isAdmin}) => {
+    if (!isAdmin && !isOwner) return m.reply('❌ Solo admins o el owner pueden usar este comando')
+
     const idioma = global.db.data.users[m.sender]?.language || global.defaultLenguaje;
     const _translate = JSON.parse(fs.readFileSync(`./src/languages/${idioma}.json`))
     const tradutor = _translate.plugins.group_hidetag
@@ -88,5 +90,5 @@ handler.help = ['hidetag'];
 handler.tags = ['group'];
 handler.command = /^(n|notificar|notify|tag)$/i;
 handler.group = true;
-handler.admin = true;
+handler.botAdmin = true;
 export default handler;
