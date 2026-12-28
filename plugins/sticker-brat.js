@@ -1,4 +1,5 @@
 import fetch from 'node-fetch'
+import { sticker } from '../src/libraries/sticker.js'
 
 let handler = async (m, { conn, text }) => {
   if (!text) return m.reply('Escribe algo después del comando\n\nEjemplo: *.brat hola amigos*')
@@ -8,23 +9,17 @@ let handler = async (m, { conn, text }) => {
   try {
     let url = `https://brat.caliphdev.com/api/brat?text=${encodeURIComponent(text)}`
     let res = await fetch(url)
-    if (!res.ok) throw 'Error en la API'
-
     let buffer = Buffer.from(await res.arrayBuffer())
 
-    await conn.sendMessage(m.chat, { sticker: buffer }, { quoted: m })
+    // Aquí se convierte a sticker de verdad
+    let stiker = await sticker(buffer, false, global.packname, global.author)
+
+    await conn.sendMessage(m.chat, { sticker: stiker }, { quoted: m })
     await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } })
   } catch (e) {
-    try {
-      let url2 = `https://api.siputzx.my.id/api/m/brat?text=${encodeURIComponent(text)}`
-      let res2 = await fetch(url2)
-      let buffer2 = Buffer.from(await res2.arrayBuffer())
-      await conn.sendMessage(m.chat, { sticker: buffer2 }, { quoted: m })
-      await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } })
-    } catch {
-      await conn.sendMessage(m.chat, { react: { text: '❌', key: m.key } })
-      m.reply('No pude hacer el sticker, inténtalo otra vez')
-    }
+    console.log(e)
+    await conn.sendMessage(m.chat, { react: { text: '❌', key: m.key } })
+    m.reply('No pude hacer el sticker, inténtalo otra vez')
   }
 }
 
