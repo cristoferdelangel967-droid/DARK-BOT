@@ -1,12 +1,16 @@
 const handler = async (m, { conn }) => {
   if (!m.quoted) return m.reply('Responde a un sticker con .wm')
 
-  let q = await m.getQuotedObj().catch(() => null) || m.quoted
+  let q
+  try { q = await m.getQuotedObj() } catch { q = null }
+  if (!q) q = m.quoted
+
   let msg = q.message || {}
   let tipo = Object.keys(msg)[0] || q.mtype
   let datos = msg[tipo] || q.msg || {}
 
-  let img = await m.quoted.download().catch(() => null)
+  let img = null
+  try { img = await m.quoted.download() } catch {}
 
   let info = `*DEBUG STICKER*\n`
   info += `Tipo: ${tipo}\n`
@@ -21,7 +25,6 @@ const handler = async (m, { conn }) => {
 
   await m.reply(info)
 
-  // Prueba 1: mandar el buffer tal cual, sin tocar NADA
   if (img) {
     await conn.sendMessage(m.chat, { sticker: img }, { quoted: m })
     await m.reply('⬆️ Ese de arriba es SIN tocar. ¿Ese sí trae audio o también mudo?')
