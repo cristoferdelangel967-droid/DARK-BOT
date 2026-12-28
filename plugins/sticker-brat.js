@@ -6,13 +6,12 @@ let handler = async (m, { conn, text }) => {
   await conn.sendMessage(m.chat, { react: { text: '🕒', key: m.key } })
 
   try {
-    let url = `https://brat.caliphdev.com/api/brat?text=${encodeURIComponent(text)}`
+    let url = `https://api.siputzx.my.id/api/m/brat?text=${encodeURIComponent(text)}`
     let res = await fetch(url)
+    if (!res.ok) throw new Error('API caída: ' + res.status)
     let buffer = Buffer.from(await res.arrayBuffer())
 
-    // true al final = mándalo como sticker
     await conn.sendFile(m.chat, buffer, 'brat.webp', '', m, true)
-    
     await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } })
   } catch (e) {
     await conn.sendMessage(m.chat, { react: { text: '❌', key: m.key } })
