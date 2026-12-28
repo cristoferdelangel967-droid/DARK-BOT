@@ -1,4 +1,4 @@
-import { downloadContentFromMessage } from 'baileys'
+import { downloadMediaMessage } from 'baileys'
 
 let handler = async (m, { conn }) => {
   if (!m.quoted) return m.reply('Responde a una foto, video o audio de *ver una vez* con *.ver*')
@@ -6,53 +6,46 @@ let handler = async (m, { conn }) => {
   try {
     await conn.sendMessage(m.chat, { react: { text: '🕒', key: m.key } })
 
-    // Sacar el mensaje real de adentro del ver una vez
-    let q = m.quoted
-    let msg = q.message || q.msg || {}
+    let q = await m.getQuotedObj()
+    if (!q) q = m.quoted
 
-    // Desenvolver viewOnce V1, V2 y V2Extension
-    let content = msg.viewOnceMessage?.message ||
-                  msg.viewOnceMessageV2?.message ||
-                  msg.viewOnceMessageV2Extension?.message ||
-                  msg
+    let msg = q.message || {}
+    
+    // Desenvolver todo: ephemeral > viewOnce > media
+    if (msg.ephemeralMessage) msg = msg.ephemeralMessage.message
+    if (msg.viewOnceMessage) msg = msg.viewOnceMessage.message
+    if (msg.viewOnceMessageV2) msg = msg.viewOnceMessageV2.message
+    if (msg.viewOnceMessageV2Extension) msg = msg.viewOnceMessageV2Extension.message
 
-    let type = Object.keys(content)[0]
-    let media = content[type]
-
+    let type = Object.keys(msg)[0]
+    
     if (!/imageMessage|videoMessage|audioMessage/.test(type)) {
-      // Si no lo detectó así, intenta con el download normal del Mystic
-      if (q.mtype && /image|video|audio/.test(q.mtype)) {
-        let buffer = await q.download()
-        if (!buffer) throw new Error('No pude descargar')
-        
-        if (q.mtype === 'imageMessage') await conn.sendMessage(m.chat, { image: buffer, caption: q.text || '' }, { quoted: m })
-        else if (q.mtype === 'videoMessage') await conn.sendMessage(m.chat, { video: buffer, caption: q.text || '' }, { quoted: m })
-        else if (q.mtype === 'audioMessage') await conn.sendMessage(m.chat, { audio: buffer, mimetype: 'audio/mpeg', ptt: false }, { quoted: m })
-        
-        await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } })
-        return
-      }
-      return m.reply('Eso no es una foto, video o audio de ver una vez')
+      return m.reply('No detecté ver una vez. Tipo que llegó: ' + type + '\nTipos: ' + Object.keys(q.message || {}).join(', '))
     }
 
-    // Descargar el media
-    let mediaType = type.replace('Message', '') // image, video, audio
-    let stream = await downloadContentFromMessage(media, mediaType)
-    let buffer = Buffer.from([])
-    for await (const chunk of stream) {
-      buffer = Buffer.concat([buffer, chunk])
+    // Armar el mensaje falso para que Baileys lo descargue
+    let fakeMsg = {
+      key: q.key || { remoteJid: m.chat, id: q.id || m.quoted.id, participant: q.sender || m.quoted.sender },
+      message: msg
     }
 
-    if (!buffer.length) throw new Error('Archivo vacío, ya expiró el ver una vez')
+    let buffer = await downloadMediaMessage(
+      fakeMsg,
+      'buffer',
+      {},
+      { reuploadRequest: conn.updateMediaMessage }
+    )
 
-    let caption = media.caption || ''
+    if (!buffer?.length) throw new Error('Buffer vacío')
+
+    let caption = msg[type].caption || ''
 
     if (type === 'imageMessage') {
       await conn.sendMessage(m.chat, { image: buffer, caption }, { quoted: m })
     } else if (type === 'videoMessage') {
       await conn.sendMessage(m.chat, { video: buffer, caption, mimetype: 'video/mp4' }, { quoted: m })
     } else if (type === 'audioMessage') {
-      await conn.sendMessage(m.chat, { audio: buffer, mimetype: 'audio/mpeg', ptt: media.ptt || false }, { quoted: m })
+      await conn.sendMessage(m.chat, { audio: buffer, mimetype: 'audio/mpeg', ptt: msg[type].ptt || false }, { quoted: m })
     }
 
     await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } })
@@ -60,7 +53,7 @@ let handler = async (m, { conn }) => {
   } catch (e) {
     console.log(e)
     await conn.sendMessage(m.chat, { react: { text: '❌', key: m.key } })
-    m.reply('No pude reenviarlo. Error: ' + e.message + '\n\nOjo: si ya lo abriste en el cel del bot, WhatsApp ya lo borra y no se puede recuperar.')
+    m.reply('Error al reenviar: ' + e.message)
   }
 }
 
