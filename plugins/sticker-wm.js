@@ -36,24 +36,21 @@ const handler = async (m, { conn, text }) => {
   if (!img || !Buffer.isBuffer(img) || !img.length) throw tradutor.texto3
 
   let nombre = m.pushName || await conn.getName(m.sender).catch(() => null) || m.sender.split('@')[0]
+  let nombreBot = 'HRZ BOT'
 
-  // .wm           -> tu nombre
-  // .wm hrz dormido -> "hrz dormido"
-  // .wm pack|autor  -> pack y autor separados
   let packname, author
   if (text && text.includes('|')) {
     let p = text.split('|')
     packname = p[0].trim() || nombre
-    author = p.slice(1).join('|').trim() || nombre
+    author = p.slice(1).join('|').trim() || nombreBot
   } else if (text && text.trim()) {
     packname = text.trim()
-    author = text.trim()
+    author = nombreBot
   } else {
     packname = nombre
-    author = nombre
+    author = nombreBot
   }
 
-  // Renombrar con el addExif que sí lee WhatsApp
   let stiker
   try {
     stiker = await addExif(img, packname, author, [''], {
@@ -78,7 +75,6 @@ const handler = async (m, { conn, text }) => {
     return
   }
 
-  // Con audio: subir renombrado + pegar audio original
   try {
     let media = await prepareWAMessageMedia(
       { sticker: stiker },
