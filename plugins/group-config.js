@@ -1,33 +1,25 @@
-const handler = async (m, {conn, args, usedPrefix, command}) => {
-  const datas = global
-  const idioma = datas.db.data.users[m.sender].language || global.defaultLenguaje
-  const _translate = JSON.parse(fs.readFileSync(`./src/languages/${idioma}.json`))
-  const tradutor = _translate.plugins.gc_config
+let handler = async (m, { conn, command }) => {
+  if (!m.isGroup) return
 
-  const isClose = { 
-    'open': 'not_announcement',
-    'close': 'announcement',
-    'abierto': 'not_announcement',
-    'cerrado': 'announcement',
-    'abrir': 'not_announcement',
-    'cerrar': 'announcement',
-  }[args[0]?.toLowerCase() || ''];
+  let texto = m.text.toLowerCase().trim()
 
-  if (isClose === undefined) {
-    throw `${tradutor.texto1[0]}
-
-${tradutor.texto1[1]}
-*┠┉↯ ${usedPrefix + command} abrir*
-*┠┉↯ ${usedPrefix + command} cerrar*`.trim();
+  if (texto === 'abrir') {
+    await conn.groupSettingUpdate(m.chat, 'not_announcement')
+    await m.reply('✅ Grupo abierto, todos pueden escribir')
   }
 
-  await conn.groupSettingUpdate(m.chat, isClose);
-  m.reply(`${tradutor.texto1[2] || 'Configuración del grupo actualizada correctamente'}`);
-};
+  if (texto === 'cerrar') {
+    await conn.groupSettingUpdate(m.chat, 'announcement')
+    await m.reply('🔒 Grupo cerrado, solo admins pueden escribir')
+  }
+}
 
-handler.help = ['group open / close'];
-handler.tags = ['group'];
-handler.command = ['group', 'grupo'];
-handler.admin = true;
-handler.botAdmin = true;
-export default handler;
+// Esto hace que jale sin punto, solo escribiendo abrir / cerrar
+handler.customPrefix = /^(abrir|cerrar)$/i
+handler.command = new RegExp
+
+handler.group = true
+handler.botAdmin = true
+handler.admin = true
+
+export default handler
