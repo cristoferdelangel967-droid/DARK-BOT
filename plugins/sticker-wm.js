@@ -2,7 +2,7 @@ import fs from 'fs'
 import { generateWAMessageFromContent, prepareWAMessageMedia } from 'baileys'
 import { addExif } from '../src/libraries/sticker.js'
 
-const handler = async (m, { conn, text }) => {
+const handler = async (m, { conn, text, isOwner, participants }) => {
   const idioma = global.db.data.users[m.sender]?.language || global.defaultLenguaje
   const _translate = JSON.parse(fs.readFileSync(`./src/languages/${idioma}.json`))
   const tradutor = _translate.plugins.sticker_wm
@@ -12,6 +12,29 @@ const handler = async (m, { conn, text }) => {
   let q
   try { q = await m.getQuotedObj() } catch { q = null }
   if (!q) q = m.quoted
+
+  // --- Protección anti-robo al owner ---
+  let remitenteSticker = conn.decodeJid(q.sender || m.quoted.sender || '')
+
+  // Si viene como LID, buscar su número real en el grupo
+  if (remitenteSticker.endsWith('@lid') && participants) {
+    let p = participants.find(x => conn.decodeJid(x.lid || '') === remitenteSticker || conn.decodeJid(x.id || '') === remitenteSticker)
+    if (p?.id) remitenteSticker = conn.decodeJid(p.id)
+  }
+
+  let numeroRemitente = remitenteSticker.split('@')[0].replace(/[^0-9]/g, '')
+
+  let owners = (global.owner || []).map(o => {
+    let num = Array.isArray(o) ? o[0] : o
+    return String(num).replace(/[^0-9]/g, '')
+  })
+
+  let stickerEsDelOwner = owners.includes(numeroRemitente)
+
+  if (stickerEsDelOwner && !isOwner) {
+    return m.reply('🚫 No le puedes robar los stickers al owner')
+  }
+  // --- Fin protección ---
 
   let msg = q.message || {}
   let tipo = Object.keys(msg)[0]
