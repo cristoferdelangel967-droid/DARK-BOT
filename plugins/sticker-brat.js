@@ -1,5 +1,4 @@
 import fetch from 'node-fetch'
-import { sticker } from '../src/libraries/sticker.js'
 
 let handler = async (m, { conn, text }) => {
   if (!text) return m.reply('Escribe algo después del comando\n\nEjemplo: *.brat hola amigos*')
@@ -11,15 +10,13 @@ let handler = async (m, { conn, text }) => {
     let res = await fetch(url)
     let buffer = Buffer.from(await res.arrayBuffer())
 
-    // Aquí se convierte a sticker de verdad
-    let stiker = await sticker(buffer, false, global.packname, global.author)
-
-    await conn.sendMessage(m.chat, { sticker: stiker }, { quoted: m })
+    // true al final = mándalo como sticker
+    await conn.sendFile(m.chat, buffer, 'brat.webp', '', m, true)
+    
     await conn.sendMessage(m.chat, { react: { text: '✅', key: m.key } })
   } catch (e) {
-    console.log(e)
     await conn.sendMessage(m.chat, { react: { text: '❌', key: m.key } })
-    m.reply('No pude hacer el sticker, inténtalo otra vez')
+    m.reply('Error: ' + e.message)
   }
 }
 
