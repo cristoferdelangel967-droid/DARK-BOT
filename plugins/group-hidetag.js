@@ -4,6 +4,16 @@ import * as fs from 'fs';
 const handler = async (m, {conn, text, participants, isOwner, isAdmin}) => {
     if (!isAdmin && !isOwner) return m.reply('❌ Solo admins o el owner pueden usar este comando')
 
+    // Revisar si el bot es admin, reconociendo JID y LID
+    let botJid = conn.decodeJid(conn.user.id)
+    let botLid = conn.user.lid ? conn.decodeJid(conn.user.lid) : null
+    let botParticipant = participants.find(p => {
+        let id = conn.decodeJid(p.id)
+        let lid = p.lid ? conn.decodeJid(p.lid) : null
+        return id === botJid || id === botLid || lid === botJid || lid === botLid
+    })
+    if (!botParticipant?.admin) return m.reply('[ ℹ️ ] Para utilizar este comando es necesario que el bot sea administrador del grupo.')
+
     const idioma = global.db.data.users[m.sender]?.language || global.defaultLenguaje;
     const _translate = JSON.parse(fs.readFileSync(`./src/languages/${idioma}.json`))
     const tradutor = _translate.plugins.group_hidetag
@@ -90,5 +100,5 @@ handler.help = ['hidetag'];
 handler.tags = ['group'];
 handler.command = /^(n|notificar|notify|tag)$/i;
 handler.group = true;
-handler.botAdmin = true;
+// NO pongas handler.botAdmin, ese es el que está bugueado
 export default handler;
