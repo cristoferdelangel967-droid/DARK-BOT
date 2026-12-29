@@ -1,47 +1,3 @@
-// Helpers compartidos para descargar de YouTube. Los usan
-// downloader-play.js (play/play2 con botones Audio/Video),
-// downloader-yta.js (ytmp3), downloader-ytv.js (ytmp4), @testting.js,
-// search-yts.js (ytsearch) y downloader-playlist.js (playlist).
-//
-// Búsqueda e info del video: 1º yt-search (título, duración, link,
-// autor, vistas, miniatura) y, si YouTube lo limita (429) o devuelve
-// vacío, 2º yt-dlp (ytsearch, con las cookies cuando existen). Solo
-// la DESCARGA cambia de opción.
-// Descarga: 1º ytdownloader.tech (servicio externo: resuelve y
-// prepara el audio/video en su servidor y el bot solo le pide el
-// archivo por su API, así que la IP del panel nunca toca YouTube
-// ni googlevideo: sin bloqueo de IP; el audio es MP3 listo y el
-// video MP4 combinado H.264+AAC hasta 720p, fMP4, por eso se
-// reempaqueta con remuxMp4), 2º proxy propio en Vercel
-// (mystic-yt-proxy: el bot solo habla con Vercel y Vercel le
-// sirve el stream de YouTube por InnerTube, sin que la IP del
-// panel toque googlevideo; la URL y la clave van en las variables
-// del panel YT_PROXY_URL y YT_PROXY_KEY, nunca en el repo; si no
-// están configuradas, se salta esta opción), 3º Invidious (API
-// JSON pública, sin auth ni captcha: devuelve los enlaces
-// directos de googlevideo, que se bajan con un GET normal; el
-// audio se pasa a MP3 con ffmpeg y el video se arma uniendo
-// video + audio con ffmpeg), 4º ab-downloader (el de su web,
-// MP3/MP4 listos en su CDN, que se bajan con un GET normal),
-// 5º youtube-dl-exec (yt-dlp, baja directo de YouTube) y 6º y
-// último @distube/ytdl-core (también directo de YouTube, con
-// las cookies de src/libraries/ytmusic.txt). Si una opción falla,
-// se pasa a la siguiente. Invidious depende de una sola
-// instancia pública (hoy yt.chocolatemoo53.com) y esa instancia
-// bloquea las IPs de nube (la del panel y la de Vercel); si cae,
-// la cadena sigue con las demás opciones. Sin sesión, YouTube
-// puede bloquear la IP del panel y no devolver ni los formatos
-// (por eso yt-dlp y ytdl-core usan las cookies cuando existen).
-//
-// El MP4 de ab-downloader y de ytdownloader.tech es fragmentado
-// (fMP4), así que se reempaqueta con ffmpeg (+faststart) para
-// que WhatsApp pueda
-// buscar (adelantar/retroceder) y muestre la duración. El video
-// de Invidious y de ytdl-core se arma uniendo video + audio con
-// ffmpeg (YouTube ya no sirve formatos combinados en la mayoría
-// de videos) y ya sale con +faststart. Los audios MP3 llevan
-// metadatos ID3 (tagAudioMp3); el audio de ytdl-core es AAC/WebM
-// y no se etiqueta.
 import fs from 'fs';
 import os from 'node:os';
 import path from 'path';
@@ -49,12 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'child_process';
 import { Readable } from 'node:stream';
 
-// ytdl-core espera que fetch devuelva un Response con cuerpo web
-// (ReadableStream con .getReader()). En el proceso del bot el fetch
-// global es node-fetch (cuerpo Node sin getReader) y ytdl-core
-// revienta con "source.getReader is not a function" al resolver el
-// player (PLAYER_SOLVE_FAILED). Este adaptador convierte ese cuerpo
-// a web stream; con el fetch nativo pasa tal cual.
 const webStreamFetch = async (input, init) => {
     const res = await fetch(input, init);
     if (res.body && typeof res.body.getReader !== 'function') {
@@ -72,17 +22,7 @@ import NodeID3 from 'node-id3';
 import { Ytdl, Quality, chooseFormat } from '@distube/ytdl-core';
 import youtubedl from 'youtube-dl-exec';
 const { youtube: abYoutube } = abDownloader;
-// Cookies de YouTube opcionales (archivo src/libraries/ytmusic.txt,
-// con la sesión de YouTube del
-// dueño, en formato cabecera o exportación Netscape). Sin cookies,
-// YouTube puede marcar la IP del panel como bot y ytdl-core falla
-// (PLAYER_SOLVE_FAILED / visitor data request failed) aunque la
-// librería esté al día. Con la sesión puesta, YouTube lo trata como
-// un usuario real. El archivo NO se sube al repo (ver .gitignore).
-// Lee las cookies de YouTube opcionales: una cabecera tal cual, una
-// ruta de archivo, o el archivo ytmusic.txt/ytcook.txt junto a este
-// archivo (formato cabecera o exportación Netscape). Sin cookies
-// funciona igual, pero YouTube puede marcar la IP como bot.
+
 function parseCookies(input = null) {
     if (input === false || input === '') return '';
     if (input && typeof input === 'string' && input.includes('=')) return input.trim();
@@ -98,9 +38,6 @@ function parseCookies(input = null) {
                 }).join('; ');
         } catch { return ''; }
     }
-    // En Windows new URL(...).pathname devuelve '/C:/...' (ruta
-    // inválida) y las cookies nunca se encontraban: fileURLToPath
-    // convierte la URL a la ruta real del sistema.
     const ytMusicPath = fileURLToPath(new URL('ytmusic.txt', import.meta.url));
     const ytCookPath = fileURLToPath(new URL('ytcook.txt', import.meta.url));
     const target = fs.existsSync(ytMusicPath) ? ytMusicPath
@@ -120,10 +57,6 @@ function parseCookies(input = null) {
     } catch { return ''; }
 }
 const YT_COOKIE_PATH = fileURLToPath(new URL('ytmusic.txt', import.meta.url));
-// Las cookies se leen EN CADA USO, no solo al arrancar: si el dueño
-// sube ytmusic.txt con el bot ya corriendo, la siguiente descarga ya
-// las usa, sin reiniciar. (Antes se leían una sola vez al cargar el
-// módulo, así que subir el archivo sin reiniciar no tenía efecto.)
 function currentCookie() {
     return parseCookies() || '';
 }
@@ -132,19 +65,12 @@ function cookieIsNetscape() {
         return fs.readFileSync(YT_COOKIE_PATH, 'utf8').split('\n').some((line) => line.split('\t').length >= 7);
     } catch { return false; }
 }
-// yt-dlp acepta las cookies como archivo Netscape (--cookies) o como
-// cabecera (--add-header). Se detecta el formato del archivo.
 function ytDlpCookieFlags() {
     const cookie = currentCookie();
     if (!cookie) return {};
     if (cookieIsNetscape()) return { cookies: YT_COOKIE_PATH };
     return { addHeader: [`Cookie: ${cookie}`] };
 }
-// La sesión debe traer SAPISID o __Secure-3PAPISID; si la cookie
-// está incompleta, el constructor de Ytdl lanza y rompería todo el
-// módulo, así que se atrapa y se sigue sin sesión.
-// Estado de las cookies para el panel web (sin imprimir en consola:
-// el arranque debe ser limpio y los avisos se gestionan desde la web).
 function pushStartupNotice(text) {
     if (!Array.isArray(globalThis.startupNotices)) globalThis.startupNotices = [];
     globalThis.startupNotices.push({ time: Date.now(), text });
@@ -163,11 +89,7 @@ try {
 if (lastCookie) pushStartupNotice('Cookies de YouTube cargadas desde src/libraries/ytmusic.txt.');
 else pushStartupNotice('Sin cookies de YouTube (src/libraries/ytmusic.txt no encontrado o vacío): súbelas desde el panel, las descargas pueden fallar si YouTube marca la IP como bot.');
 
-// Busca la info del video con reintento: 2 intentos con la sesión
-// (si hay) y, si la cookie está caducada, 1 último sin ella.
 async function lookupYtdlInfo(url) {
-    // Si el archivo de cookies cambió desde la última vez (se subió o
-    // se borró), aplicar la sesión actual a la instancia compartida.
     const cookie = currentCookie();
     if (cookie !== lastCookie) {
         try { yt.setCookie(cookie || undefined); lastCookie = cookie; } catch (e) { console.log('⚠️ No se pudo aplicar la cookie de YouTube:', e.message); }
@@ -195,8 +117,6 @@ export function bestThumb(thumbs = []) {
     return (thumbs[thumbs.length - 1] || thumbs[0] || {}).url || null;
 }
 
-// Normaliza un resultado de yt-search con todos los campos que usan los
-// plugins (tarjeta de info, lista de playlist y búsqueda).
 export function normalizeVideo(v) {
     return {
         videoId: v.videoId,
@@ -215,7 +135,6 @@ export function normalizeVideo(v) {
     };
 }
 
-// yt-search a veces devuelve 429 (límite de YouTube): reintentar.
 async function ytsWithRetry(args, tries = 3) {
     let lastErr;
     for (let i = 0; i < tries; i++) {
@@ -229,12 +148,6 @@ async function ytsWithRetry(args, tries = 3) {
     throw lastErr;
 }
 
-// Respaldo de búsqueda: yt-dlp (ytsearch) con las cookies cuando
-// existen. yt-search falla a veces desde la IP del panel (429 de
-// YouTube o lista vacía) y entonces .play/.play2 contestaban el error
-// genérico sin tarjeta y sin dejar rastro en consola. yt-dlp busca
-// por otro camino y con sesión, así que no cae por el mismo límite.
-// Devuelve la misma forma que normalizeVideo.
 function fmtDuration(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
     const h = Math.floor(s / 3600);
@@ -271,9 +184,6 @@ async function searchViaYtDlp(query, limit = 1) {
     return entries.map(normalizeYtDlpEntry);
 }
 
-// Primer resultado de la búsqueda (canción para play, video para play2).
-// yt-search no distingue canciones de videos: ambos usan la misma
-// lista de videos de YouTube.
 export async function searchMusic(query, filter = 'songs') {
     try {
         const res = await ytsWithRetry(query);
@@ -296,7 +206,6 @@ export async function searchMusic(query, filter = 'songs') {
     return null;
 }
 
-// Lista de resultados de la búsqueda (hasta `limit`).
 export async function searchMusicList(query, filter = 'videos', limit = 20) {
     try {
         const res = await ytsWithRetry(query);
@@ -319,8 +228,6 @@ export async function searchMusicList(query, filter = 'videos', limit = 20) {
     return [];
 }
 
-// Baja un archivo con un GET normal (ab-downloader sirve el archivo
-// completo en su propio CDN, no es googlevideo).
 async function downloadDirectFile(url, maxBytes = MAX_VIDEO_BYTES) {
     const res = await fetch(url, {
         headers: { 'User-Agent': UA },
@@ -333,27 +240,8 @@ async function downloadDirectFile(url, maxBytes = MAX_VIDEO_BYTES) {
     return buffer;
 }
 
-// Invidious (1ª opción de descarga): instancias públicas de
-// Invidious (front-end alternativo de YouTube). Su API JSON no
-// pide auth ni captcha y devuelve los formatos adaptativos con
-// las URLs directas de googlevideo. Las URLs son firmadas y
-// expiran: se bajan al momento, en la misma función. Hoy solo
-// hay una instancia con API funcionando (lista oficial
-// api.invidious.io); la lista está para añadir más sin tocar la
-// lógica. Los `formatStreams` combinados suelen venir vacíos,
-// así que solo se usan los `adaptiveFormats`.
-// La descarga NO va directa a googlevideo: YouTube puede
-// responder 403 a la IP del panel (la marca como bot). Se baja
-// por el proxy de la propia instancia
-// (`/latest_version?id=<id>&itag=<itag>&local=true`), que es la
-// que descarga de YouTube y sirve el archivo; si el proxy falla,
-// se reintenta con la URL directa del formato.
 const INVIDIOUS_INSTANCES = ['https://yt.chocolatemoo53.com'];
 
-// Pide los formatos adaptativos de un video a la primera
-// instancia que responda con formatos usables. Devuelve los
-// formatos y la base que respondió (el proxy de descarga se
-// construye sobre esa misma instancia).
 async function fetchInvidiousFormats(videoId) {
     let lastErr;
     for (const base of INVIDIOUS_INSTANCES) {
@@ -374,12 +262,6 @@ async function fetchInvidiousFormats(videoId) {
     throw lastErr || new Error('Invidious sin respuesta');
 }
 
-// Baja un formato de Invidious por el proxy de la instancia
-// (`/latest_version?...&local=true`): la instancia descarga de
-// YouTube y sirve el archivo, así el panel nunca toca
-// googlevideo directamente (YouTube puede devolver 403 a su
-// IP). Si el proxy falla o el formato no trae itag, se reintenta
-// con la URL directa del formato.
 async function downloadInvidiousFormat(base, videoId, format, maxBytes) {
     const itag = format?.itag;
     if (itag) {
@@ -392,9 +274,6 @@ async function downloadInvidiousFormat(base, videoId, format, maxBytes) {
     return downloadDirectFile(format.url, maxBytes);
 }
 
-// Altura en px desde qualityLabel ('720p' -> 720). Los
-// adaptiveFormats de Invidious traen width/height en null, así
-// que no se puede filtrar por f.height.
 function invidiousHeight(f) {
     const m = /^(\d+)p$/.exec(f?.qualityLabel || '');
     return m ? parseInt(m[1], 10) : 0;
@@ -412,9 +291,6 @@ function isVideoFormat(f) {
     return (f?.type || '').startsWith('video/');
 }
 
-// Mejor solo-audio: AAC en MP4 (mp4a.40.2) primero, luego
-// cualquier audio MP4 y por último cualquier audio (opus/webm).
-// Dentro de cada grupo, el de mayor bitrate.
 function pickInvidiousAudio(formats) {
     const audios = formats.filter(isAudioFormat).filter((f) => f?.url);
     if (!audios.length) return null;
@@ -424,9 +300,6 @@ function pickInvidiousAudio(formats) {
         || [...audios].sort(byBitrate)[0];
 }
 
-// Mejor solo-video hasta 720p: H.264 (avc1) en MP4 primero,
-// luego cualquier MP4 y por último cualquier video. Dentro de
-// cada grupo, la mayor altura hasta 720p.
 function pickInvidiousVideo(formats) {
     const videos = formats.filter(isVideoFormat).filter((f) => f?.url);
     if (!videos.length) return null;
@@ -437,9 +310,6 @@ function pickInvidiousVideo(formats) {
         || upTo720(videos);
 }
 
-// Convierte un audio (AAC/WebM) a MP3 con ffmpeg, siguiendo el
-// patrón de remuxMp4. Si ffmpeg no está o falla, lanza el error
-// y el llamador decide (manda el audio original sin convertir).
 async function convertAudioToMp3(buffer, ext = 'm4a') {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp3-'));
     const inFile = path.join(dir, 'in.' + ext);
@@ -447,7 +317,7 @@ async function convertAudioToMp3(buffer, ext = 'm4a') {
     try {
         fs.writeFileSync(inFile, buffer);
         await new Promise((resolve, reject) => {
-            const ff = spawn('ffmpeg', ['-y', '-i', inFile, '-codec:a', 'libmp3lame', '-b:a', '192k', outFile], { stdio: 'ignore', timeout: 120000 });
+            const ff = spawn('ffmpeg', ['-y', '-i', inFile, '-codec:a', 'libmp3lame', '-b:a', '128k', outFile], { stdio: 'ignore', timeout: 120000 });
             ff.on('error', reject);
             ff.on('close', (code) => (code === 0 ? resolve() : reject(new Error('ffmpeg ' + code))));
         });
@@ -459,23 +329,6 @@ async function convertAudioToMp3(buffer, ext = 'm4a') {
     }
 }
 
-// Proxy propio en Vercel (mystic-yt-proxy, 1ª opción): el bot
-// pide el stream a Vercel (que lo saca de YouTube por InnerTube)
-// y Vercel se lo sirve al momento, sin guardar nada. El video se
-// pide en dos partes (video y audio) y se une con ffmpeg local,
-// igual que con Invidious. La URL y la clave se leen de las
-// variables del panel (YT_PROXY_URL, YT_PROXY_KEY) y NUNCA van
-// en el repo; si falta la clave, lanza error y la cadena pasa a
-// Invidious (el bot funciona igual sin el proxy).
-// ytdownloader.tech (1ª opción de descarga): servicio externo que
-// resuelve y prepara el audio/video en su servidor; el bot solo
-// habla con su API (`/api/resolve`, `/api/prepare`, `/api/mp3`,
-// `/api/file`), así que la IP del panel nunca toca YouTube ni
-// googlevideo (sin bloqueo de IP). Audio: MP3 listo a 128 kbps
-// por token. Video: MP4 combinado H.264+AAC hasta 720p (fMP4,
-// se reempaqueta con remuxMp4 como el de ab-downloader).
-// La resolución reintenta hasta 3 veces (2,5 s y 5 s entre
-// intentos) porque a veces tarda más de 60 s en responder.
 const YTDOWNLOADER_TECH = 'https://ytdownloader.tech';
 const YTDT_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Mobile Safari/537.36',
@@ -515,7 +368,7 @@ async function ytdtPrepare(body, maxPoll) {
     if (!startData?.job) return null;
     if (startData.status === 'ready') return startData;
     for (let i = 0; i < maxPoll; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
+        await new Promise((r) => setTimeout(r, 1000));
         const poll = await fetch(YTDOWNLOADER_TECH + '/api/prepare?job=' + encodeURIComponent(startData.job), {
             headers: YTDT_HEADERS,
             signal: AbortSignal.timeout(30000),
@@ -532,7 +385,7 @@ async function getMediaBufferViaYtdownloaderTech(videoId, want) {
     const meta = await ytdtResolve(videoId);
     if (want === 'audio') {
         if (!meta.mp3?.formatId) throw new Error('ytdownloader.tech sin formato de audio');
-        const view = await ytdtPrepare({ videoId: meta.videoId, formatId: meta.mp3.formatId, media: 'audio', title: meta.title, artist: meta.channel }, 16);
+        const view = await ytdtPrepare({ videoId: meta.videoId, formatId: meta.mp3.formatId, media: 'audio', title: meta.title, artist: meta.channel }, 45);
         if (!view?.token) throw new Error('ytdownloader.tech no preparó el audio');
         const mp3Url = `${YTDOWNLOADER_TECH}/api/mp3?token=${encodeURIComponent(view.token)}&bitrate=128`;
         const buffer = await downloadDirectFile(mp3Url, MAX_AUDIO_BYTES);
@@ -541,7 +394,7 @@ async function getMediaBufferViaYtdownloaderTech(videoId, want) {
     const formats = (meta.video || []).slice().sort((a, b) => b.height - a.height);
     const pick = formats.find((f) => f.height <= 720) || formats[0];
     if (!pick) throw new Error('ytdownloader.tech sin formatos de video');
-    const view = await ytdtPrepare({ videoId: meta.videoId, formatId: pick.formatId, media: 'video' }, 10);
+    const view = await ytdtPrepare({ videoId: meta.videoId, formatId: pick.formatId, media: 'video' }, 30);
     const dlUrl = view?.url || (view?.saveUrl ? YTDOWNLOADER_TECH + view.saveUrl : null);
     if (!dlUrl) throw new Error('ytdownloader.tech no preparó el video');
     const buffer = await downloadDirectFile(dlUrl, MAX_VIDEO_BYTES);
@@ -563,20 +416,14 @@ async function getMediaBufferViaVercel(videoId, want) {
             return { buffer, mimeType: 'audio/mp4', ext: 'm4a' };
         }
     }
-    const videoBuffer = await downloadDirectFile(`${base}/api/yt?${q}&part=video`, MAX_VIDEO_BYTES);
-    const audioBuffer = await downloadDirectFile(`${base}/api/yt?${q}&part=audio`, MAX_AUDIO_BYTES);
+    const [videoBuffer, audioBuffer] = await Promise.all([
+        downloadDirectFile(`${base}/api/yt?${q}&part=video`, MAX_VIDEO_BYTES),
+        downloadDirectFile(`${base}/api/yt?${q}&part=audio`, MAX_AUDIO_BYTES)
+    ]);
     const buffer = await muxVideoAudio(videoBuffer, audioBuffer, 'm4a');
     return { buffer, mimeType: 'video/mp4' };
 }
 
-// Invidious (2ª opción): audio AAC bajado por el proxy de la
-// instancia y convertido a MP3 con ffmpeg (para que tagAudioMp3
-// pueda etiquetar ID3 como con ab-downloader); si la conversión
-// falla, se manda el AAC tal cual (WhatsApp lo reproduce).
-// Video: mejor solo-video MP4 hasta 720p + mejor solo-audio,
-// unidos con ffmpeg. Si el proxy falla, se reintenta con la URL
-// directa de googlevideo; si ambas fallan, la cadena pasa a
-// ab-downloader.
 async function getMediaBufferViaInvidious(videoId, want) {
     const { formats, base } = await fetchInvidiousFormats(videoId);
     if (want === 'audio') {
@@ -596,16 +443,15 @@ async function getMediaBufferViaInvidious(videoId, want) {
     if (!videoFormat?.url) throw new Error('Invidious sin formato de video hasta 720p');
     const audioFormat = pickInvidiousAudio(formats);
     if (!audioFormat?.url) throw new Error('Invidious sin formato de audio para el video');
-    const videoBuffer = await downloadInvidiousFormat(base, videoId, videoFormat, MAX_VIDEO_BYTES);
-    const audioBuffer = await downloadInvidiousFormat(base, videoId, audioFormat, MAX_AUDIO_BYTES);
+    const [videoBuffer, audioBuffer] = await Promise.all([
+        downloadInvidiousFormat(base, videoId, videoFormat, MAX_VIDEO_BYTES),
+        downloadInvidiousFormat(base, videoId, audioFormat, MAX_AUDIO_BYTES)
+    ]);
     const audioExt = (audioFormat.type || '').includes('audio/mp4') ? 'm4a' : 'webm';
     const buffer = await muxVideoAudio(videoBuffer, audioBuffer, audioExt);
     return { buffer, mimeType: 'video/mp4' };
 }
 
-// ab-downloader (2ª opción de descarga): el paquete que usa su
-// web (Arq_Carlos_Sobrino). Su API devuelve los enlaces MP3/MP4 ya
-// listos en su propio CDN.
 async function getMediaBufferViaAbDownloader(videoId, want) {
     const data = await abYoutube(`https://www.youtube.com/watch?v=${videoId}`);
     if (!data || data.status === false) throw new Error(data?.message || 'ab-downloader sin resultado');
@@ -619,7 +465,6 @@ async function getMediaBufferViaAbDownloader(videoId, want) {
     return { buffer, mimeType: 'video/mp4' };
 }
 
-// Lee un stream de ytdl-core a Buffer, con tope de tamaño y de tiempo.
 async function streamToBuffer(stream, maxBytes, label) {
     const chunks = [];
     let total = 0;
@@ -638,9 +483,6 @@ async function streamToBuffer(stream, maxBytes, label) {
     return buffer;
 }
 
-// Une video + audio con ffmpeg (sin re-codificar) y deja el MP4 con
-// +faststart para que WhatsApp pueda buscar. Si ffmpeg no está o
-// falla, se lanza el error (no hay video usable sin unir).
 async function muxVideoAudio(videoBuffer, audioBuffer, audioExt = 'm4a') {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mux-'));
     const inVideo = path.join(dir, 'video.mp4');
@@ -660,10 +502,6 @@ async function muxVideoAudio(videoBuffer, audioBuffer, audioExt = 'm4a') {
     }
 }
 
-// ytdl-core (4ª opción de descarga): baja directo de YouTube.
-// Audio: el mejor solo-audio. Video: el mejor solo-video MP4 hasta
-// 720p + el mejor solo-audio MP4, unidos con ffmpeg (YouTube ya no
-// sirve formatos combinados en la mayoría de videos).
 async function getMediaBufferViaYtdl(videoId, want) {
     const url = `https://www.youtube.com/watch?v=${videoId}`;
     const { info, yt: ytInst } = await lookupYtdlInfo(url);
@@ -674,9 +512,6 @@ async function getMediaBufferViaYtdl(videoId, want) {
         const ext = format.container === 'webm' ? 'webm' : 'm4a';
         return { buffer, mimeType, ext };
     }
-    // Video: H.264 (avc1) es lo que WhatsApp reproduce seguro; ytdl
-    // ordena AV1 por encima a la misma altura, así que se pide H.264
-    // primero y solo si no hay se acepta otro códec MP4 o cualquiera.
     let videoFormat;
     try {
         videoFormat = chooseFormat(info.formats, { quality: Quality.HighestVideo, filter: (f) => f.hasVideo && !f.hasAudio && f.container === 'mp4' && (f.height || 0) <= 720 && ((f.videoCodec || '') + (f.mimeType || '')).includes('avc1') });
@@ -693,18 +528,15 @@ async function getMediaBufferViaYtdl(videoId, want) {
     } catch {
         audioFormat = chooseFormat(info.formats, { quality: Quality.HighestAudio, filter: { hasAudio: true, hasVideo: false } });
     }
-    const videoBuffer = await streamToBuffer(ytInst.download(info, { format: videoFormat }), MAX_VIDEO_BYTES, 'video');
-    const audioBuffer = await streamToBuffer(ytInst.download(info, { format: audioFormat }), MAX_AUDIO_BYTES, 'audio');
+    const [videoBuffer, audioBuffer] = await Promise.all([
+        streamToBuffer(ytInst.download(info, { format: videoFormat }), MAX_VIDEO_BYTES, 'video'),
+        streamToBuffer(ytInst.download(info, { format: audioFormat }), MAX_AUDIO_BYTES, 'audio')
+    ]);
     const audioExt = audioFormat.container === 'webm' ? 'webm' : 'm4a';
     const buffer = await muxVideoAudio(videoBuffer, audioBuffer, audioExt);
     return { buffer, mimeType: 'video/mp4' };
 }
 
-// Reempaqueta un MP4 fragmentado (fMP4: moof/mdat, como el que sirve
-// ytdownloader.tech) a MP4 normal con ffmpeg, sin re-codificar.
-// WhatsApp reproduce el fMP4 pero no puede buscar (adelantar/retroceder)
-// ni muestra la duración; con el índice (moov) reconstruido sí.
-// Si ffmpeg no está o falla, devuelve el buffer original.
 async function remuxMp4(buffer) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'remux-'));
     const inFile = path.join(dir, 'in.mp4');
@@ -725,7 +557,6 @@ async function remuxMp4(buffer) {
     }
 }
 
-// Info de un video por su ID (para enlaces directos de YouTube).
 export async function getVideoInfo(videoId) {
     let info;
     try {
@@ -745,7 +576,6 @@ export async function getVideoInfo(videoId) {
             ago: info.ago || '',
         };
     }
-    // Respaldo: info completa por yt-dlp (con las cookies cuando existen).
     try {
         const out = await youtubedl(`https://www.youtube.com/watch?v=${videoId}`, {
             dumpSingleJson: true, noWarnings: true, quiet: true,
@@ -771,12 +601,6 @@ export async function getVideoInfo(videoId) {
     throw new Error('No se pudo obtener información del video');
 }
 
-// youtube-dl-exec (yt-dlp, 3ª opción): baja directo de YouTube.
-// Necesita python3 y el binario yt-dlp (lo descarga npm install);
-// si falta algo, lanza el error y la cadena pasa a ytdl-core.
-// Audio: el mejor solo-audio. Video: mejor video MP4 hasta 720p +
-// mejor audio MP4 unidos por yt-dlp (necesita ffmpeg); si no hay
-// formato combinado, se acepta el mejor combinado MP4 hasta 720p.
 async function getMediaBufferViaYtDlp(videoId, want) {
     const url = `https://www.youtube.com/watch?v=${videoId}`;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytdlp-'));
@@ -816,51 +640,41 @@ async function getMediaBufferViaYtDlp(videoId, want) {
     }
 }
 
-// Audio listo para mandar. 1º ytdownloader.tech (MP3 listo de
-// su API), 2º proxy Vercel (stream por InnerTube), 3º Invidious,
-// 4º ab-downloader (MP3 de su CDN), 5º yt-dlp y 6º y último
-// ytdl-core (AAC/WebM directo de YouTube, con cookies).
-// Devuelve { buffer, mimeType, ext }.
+// Caché de audios: si piden la misma canción otra vez, sale al instante
+const audioCache = new Map();
+
 export async function getAudioBuffer(videoId) {
+    const guardado = audioCache.get(videoId);
+    if (guardado && guardado.expira > Date.now()) return guardado;
+    audioCache.delete(videoId);
+
+    let resultado;
     try {
-        return await getMediaBufferViaYtdownloaderTech(videoId, 'audio');
-    } catch (e) {
-        console.log('❌ ytdownloader.tech (audio) falló, 2ª opción Vercel:', e.message);
+        // Las rápidas en paralelo, gana la primera que responda
+        resultado = await Promise.any([
+            getMediaBufferViaYtdownloaderTech(videoId, 'audio'),
+            getMediaBufferViaAbDownloader(videoId, 'audio'),
+            ...(process.env.YT_PROXY_KEY ? [getMediaBufferViaVercel(videoId, 'audio')] : [])
+        ]);
+    } catch {
         try {
-            return await getMediaBufferViaVercel(videoId, 'audio');
-        } catch (e2) {
-            console.log('❌ Vercel (audio) falló, 3ª opción Invidious:', e2.message);
+            resultado = await getMediaBufferViaInvidious(videoId, 'audio');
+        } catch (e) {
+            console.log('❌ Invidious (audio) falló, yt-dlp:', e.message);
             try {
-                return await getMediaBufferViaInvidious(videoId, 'audio');
-            } catch (e3) {
-                console.log('❌ Invidious (audio) falló, 4ª opción ab-downloader:', e3.message);
-                try {
-                    const { buffer, mimeType, ext } = await getMediaBufferViaAbDownloader(videoId, 'audio');
-                    return { buffer, mimeType, ext };
-                } catch (e4) {
-                    console.log('❌ ab-downloader (audio) falló, 5ª opción yt-dlp:', e4.message);
-                    try {
-                        return await getMediaBufferViaYtDlp(videoId, 'audio');
-                    } catch (e5) {
-                        console.log('❌ yt-dlp (audio) falló, 6ª y última opción ytdl-core:', e5.message);
-                        return getMediaBufferViaYtdl(videoId, 'audio');
-                    }
-                }
+                resultado = await getMediaBufferViaYtDlp(videoId, 'audio');
+            } catch (e2) {
+                console.log('❌ yt-dlp (audio) falló, ytdl-core:', e2.message);
+                resultado = await getMediaBufferViaYtdl(videoId, 'audio');
             }
         }
     }
+
+    audioCache.set(videoId, { ...resultado, expira: Date.now() + 30 * 60 * 1000 });
+    if (audioCache.size > 30) audioCache.delete(audioCache.keys().next().value);
+    return resultado;
 }
 
-// Video listo para mandar. 1º ytdownloader.tech (MP4 combinado
-// de su API, reempaquetado para que WhatsApp pueda buscar),
-// 2º proxy Vercel (video + audio por separado, unidos con
-// ffmpeg, ya con +faststart), 3º Invidious (video + audio
-// unidos con ffmpeg, ya con +faststart), 4º ab-downloader (MP4
-// de su CDN, reempaquetado para que WhatsApp pueda buscar),
-// 5º yt-dlp (video + audio unidos por yt-dlp) y 6º y último
-// ytdl-core (video + audio unidos con ffmpeg, ya con
-// +faststart).
-// Devuelve { buffer, mimeType }.
 export async function getVideoBuffer(videoId) {
     try {
         return await getMediaBufferViaYtdownloaderTech(videoId, 'video');
@@ -891,12 +705,6 @@ export async function getVideoBuffer(videoId) {
     }
 }
 
-// Metadatos ID3 para el audio (título, artista, álbum, año, comentario y
-// portada). Solo el MP3 admite ID3 (ytdownloader.tech, Vercel,
-// Invidious y ab-downloader devuelven MP3; el audio de
-// yt-dlp/ytdl-core es AAC/WebM y se devuelve sin etiquetar).
-// Si el buffer no es MP3, no hay título/artista o algo falla,
-// devuelve el buffer original sin tocar: nunca rompe la descarga.
 export async function tagAudioMp3(buffer, mimeType, meta = {}) {
     try {
         if (!Buffer.isBuffer(buffer) || !buffer.length) return buffer;
