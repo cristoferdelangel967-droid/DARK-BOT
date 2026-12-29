@@ -20,7 +20,7 @@ let handler = async (m, { conn, text }) => {
     try { media = await q.download() } catch {}
   }
 
-  let mensaje = text ? `📢 *AVISO - HRZ BOT*\n\n${text}` : `📢 *AVISO - HRZ BOT*`
+  let mensaje = text ? `📢 *AVISO - 𝐃𝐀𝐑𝐊 𝐁𝐎𝐓*\n\n${text}` : `📢 *AVISO - HRZ BOT*`
 
   let ok = 0
   let fail = 0
