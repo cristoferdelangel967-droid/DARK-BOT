@@ -24,7 +24,7 @@ global.defaultLenguaje = 'es';
 global.useButtons = resolveButtonsEnabled();
 
 global.owner = [
-  ['5216644962918', '👑 Propietario 👑', true]
+  ['526644962918', '👑 Propietario 👑', true]
 ];
 
 global.suittag = ['5219993404349'];
