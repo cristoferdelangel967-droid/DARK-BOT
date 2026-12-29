@@ -59,7 +59,7 @@ const handler = async (m, { conn, text, isOwner, participants }) => {
   if (!img || !Buffer.isBuffer(img) || !img.length) throw tradutor.texto3
 
   let nombre = m.pushName || await conn.getName(m.sender).catch(() => null) || m.sender.split('@')[0]
-  let nombreBot = 'HRZ BOT'
+  let nombreBot = '𝐃𝐀𝐑𝐊 𝐁𝐎𝐓'
 
   let packname, author
   if (text && text.includes('|')) {
