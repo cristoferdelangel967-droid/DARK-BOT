@@ -6,18 +6,25 @@ import { resolveMedia, pickFormat, downloadToBuffer, MAX_VIDEO_BYTES } from '../
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-// Link corto (share/r/..., share/v/..., fb.watch) -> link real del video
+// Link corto -> link limpio del reel: facebook.com/reel/<id>
 async function expandirLink(link) {
+    let final = link;
     try {
         const res = await fetch(link, {
             headers: { 'User-Agent': UA },
             redirect: 'follow',
             signal: AbortSignal.timeout(30000)
         });
-        return res.url || link;
-    } catch {
-        return link;
-    }
+        final = res.url || link;
+    } catch {}
+
+    // Si Facebook mandó al login, el reel viene escondido en el parámetro next=
+    let texto = final;
+    try { texto = decodeURIComponent(final); } catch {}
+    const id = texto.match(/(?:reel|videos|watch\/?\?v=|video\.php\?v=)[\/=](\d{8,})/)?.[1]
+        || texto.match(/[?&]v=(\d{8,})/)?.[1];
+    if (id) return `https://www.facebook.com/reel/${id}`;
+    return final.split('?')[0];
 }
 
 async function descargarDirecto(url) {
@@ -31,7 +38,6 @@ async function descargarDirecto(url) {
     return buffer;
 }
 
-// Respaldo con yt-dlp cuando omdown da 403
 async function descargarConYtDlp(link) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-'));
     try {
@@ -39,6 +45,7 @@ async function descargarConYtDlp(link) {
             format: 'best[height<=720][ext=mp4]/best[ext=mp4]/best',
             output: path.join(dir, 'video.%(ext)s'),
             noPlaylist: true, noWarnings: true, quiet: true,
+            addHeader: [`User-Agent: ${UA}`],
         }, { timeout: 180000, killSignal: 'SIGKILL' });
         const file = fs.readdirSync(dir).map(f => path.join(dir, f)).find(f => fs.statSync(f).isFile());
         if (!file) throw new Error('yt-dlp no dejó archivo');
@@ -61,9 +68,9 @@ let handler = async (m, { args, conn, text, usedPrefix, command }) => {
         console.log('Facebook link final:', link);
 
         let buffer = null;
-        let ultimoError = null;
+        let errorOmdown = null;
+        let errorYtDlp = null;
 
-        // 1º omdown, con reintento por si es límite momentáneo
         for (let intento = 0; intento < 2 && !buffer; intento++) {
             try {
                 if (intento) await new Promise(r => setTimeout(r, 3000));
@@ -96,18 +103,18 @@ let handler = async (m, { args, conn, text, usedPrefix, command }) => {
                     buffer = await descargarDirecto(urlDirecta);
                 }
             } catch (e) {
-                ultimoError = e;
+                errorOmdown = e;
                 console.log(`Omdown intento ${intento + 1} falló:`, e.message);
             }
         }
 
-        // 2º yt-dlp si omdown sigue en 403
         if (!buffer) {
             try {
                 buffer = await descargarConYtDlp(link);
             } catch (e) {
+                errorYtDlp = e;
                 console.log('yt-dlp (facebook) falló:', e.message);
-                throw ultimoError || e;
+                throw new Error(`Omdown: ${errorOmdown?.message || '?'}\nyt-dlp: ${String(errorYtDlp?.stderr || errorYtDlp?.message || '?').slice(-300)}`);
             }
         }
 
