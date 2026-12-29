@@ -15,12 +15,10 @@ let handler = async (m, { conn, command, participants, isAdmin, isOwner }) => {
     return m.reply('🔇 *Muteados:*\n' + unicos.map(j => '@' + j.split('@')[0]).join('\n'), null, { mentions: unicos })
   }
 
-  let who
-  if (m.mentionedJid && m.mentionedJid[0]) who = m.mentionedJid[0]
-  else if (m.quoted) who = m.quoted.sender
-  else return m.reply(`Etiqueta a alguien o responde a su mensaje\n\nEjemplo: *.${command} @usuario*`)
+  let who = obtenerMencionado(m)
+  if (!who && m.quoted) who = m.quoted.sender
+  if (!who) return m.reply(`Etiqueta a alguien o responde a su mensaje\n\nEjemplo: *.${command} @usuario*`)
 
-  // Todas las formas de identificarlo: número y LID
   let ids = identidades(conn, who, participants)
   let jidNumero = ids.find(j => j.endsWith('@s.whatsapp.net')) || ids[0]
   let numero = jidNumero.split('@')[0].replace(/[^0-9]/g, '')
@@ -52,7 +50,24 @@ handler.before = async (m, { conn, participants, isOwner }) => {
   }
 }
 
-// Devuelve [numero@s.whatsapp.net, lid@lid] de esa persona
+// La mención puede venir en varios lados según sea número o LID
+function obtenerMencionado(m) {
+  let listas = [
+    m.mentionedJid,
+    m.msg?.contextInfo?.mentionedJid,
+    m.message?.extendedTextMessage?.contextInfo?.mentionedJid,
+    m.message?.imageMessage?.contextInfo?.mentionedJid,
+    m.message?.videoMessage?.contextInfo?.mentionedJid
+  ]
+  for (let lista of listas) {
+    if (lista && lista[0]) return lista[0]
+  }
+  // Si en el texto viene @521234567890
+  let match = (m.text || '').match(/@(\d{7,})/)
+  if (match) return match[1] + '@s.whatsapp.net'
+  return null
+}
+
 function identidades(conn, jid, participants) {
   jid = conn.decodeJid(jid || '')
   let ids = [jid]
@@ -70,6 +85,5 @@ handler.help = ['mute', 'unmute', 'mutados']
 handler.tags = ['group']
 handler.command = /^(mute|mutear|unmute|desmutear|unmuteall|desmutear-todos|mutados)$/i
 handler.group = true
-// SIN handler.admin, ese es el bugueado
 
 export default handler
