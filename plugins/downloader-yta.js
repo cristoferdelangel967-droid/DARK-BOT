@@ -3,9 +3,6 @@ import yts from 'yt-search'
 import { searchMusic, getAudioBuffer, tagAudioMp3 } from '../src/libraries/ytmusic.js'
 import { canonicalUserJid } from '../src/libraries/lid.js'
 
-// B8: la lista se guarda con `from: m.sender` en .playlist; si el mapeo
-// LID se aprende entre la búsqueda y el `.yta N`, el remitente cambia
-// de forma (LID -> PN). Comparar por JID canónico en ambos lados.
 const findMyList = (conn, sender) => (global.videoList || []).find((item) => canonicalUserJid(conn, item.from) === canonicalUserJid(conn, sender))
 
 let limit = 50
@@ -23,8 +20,6 @@ const handler = async (m, { text, conn, args, usedPrefix, command }) => {
 
   if (!args[0]) throw tradutor.texto8
 
-  // Sufijo n/a (botones de .play: ".ytmp3 <link> n/a"): no mandar el
-  // aviso de "enviando". Directo por comando (.ytmp3 <link>) sí va.
   const sinAviso = args[args.length - 1] === 'n/a'
   if (sinAviso) args = args.slice(0, -1)
   if (!args[0]) throw tradutor.texto8
@@ -54,7 +49,6 @@ const handler = async (m, { text, conn, args, usedPrefix, command }) => {
     }
   }
 
-  // Si no es link ni número de la lista, se busca por texto.
   if (!videoId) {
     const result = await searchMusic(args.join(' '), 'songs')
     if (!result) throw tradutor.texto7
@@ -66,9 +60,12 @@ const handler = async (m, { text, conn, args, usedPrefix, command }) => {
   const { key } = sinAviso ? { key: null } : await conn.sendMessage(m.chat, { text: tradutor.texto4 }, { quoted: m })
 
   try {
-    const { buffer, mimeType } = await getAudioBuffer(videoId)
+    // Descarga y búsqueda de info al mismo tiempo, no en fila
+    const [{ buffer, mimeType }, info] = await Promise.all([
+      getAudioBuffer(videoId),
+      meta ? Promise.resolve(null) : yts({ videoId }).catch(() => null)
+    ])
     if (!meta) {
-      const info = await yts({ videoId }).catch(() => null)
       meta = { title: info?.title || videoId, artist: info?.author?.name, thumbnail: info?.thumbnail, url: info?.url }
       title = meta.title
     }
