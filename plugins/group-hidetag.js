@@ -1,5 +1,4 @@
 import {generateWAMessageFromContent} from "baileys";
-import * as fs from 'fs';
 
 const handler = async (m, {conn, text: textoOriginal, participants, isOwner, isAdmin, groupMetadata}) => {
     if (!isAdmin && !isOwner) return
@@ -21,68 +20,78 @@ const handler = async (m, {conn, text: textoOriginal, participants, isOwner, isA
         try { nombreGrupo = (await conn.groupMetadata(m.chat)).subject } catch { nombreGrupo = 'Grupo' }
     }
 
-    let mensajeFinal = text ? `${text}\n\n> ${nombreGrupo}` : `> ${nombreGrupo}`
-
     const users = participants.map((u) => conn.decodeJid(u.id));
-    const isDocumentMessage = m.message.documentMessage || (m.quoted && m.quoted.mtype === 'documentMessage');
-    
-    if (isDocumentMessage) {
-        try {
-            const q = m.quoted ? m.quoted : m;
-            const c = m.quoted ? await m.getQuotedObj() : m.msg;
-            const msg = conn.cMod(m.chat, generateWAMessageFromContent(m.chat, {[m.quoted ? q.mtype : 'extendedTextMessage']: m.quoted ? c.message[q.mtype] : {text: ''}}, {quoted: m, userJid: conn.user.id}), mensajeFinal, conn.user.jid, {mentions: users});
-            await conn.relayMessage(m.chat, msg.message, {messageId: msg.key.id});
-            return;
-        } catch {
-        }
-    }
-    
-    if (m.message.imageMessage) {
-        const mediax = await m.download();
-        await conn.sendMessage(m.chat, {image: mediax, mentions: users, caption: mensajeFinal}, {quoted: m});
-    } else if (m.message.videoMessage) {
-        const mediax = await m.download();
-        await conn.sendMessage(m.chat, {video: mediax, mentions: users, mimetype: 'video/mp4', caption: mensajeFinal}, {quoted: m});
-    } else if (m.message.audioMessage) {
-        const mediax = await m.download();
-        await conn.sendMessage(m.chat, {audio: mediax, mentions: users, mimetype: 'audio/mpeg', fileName: `Hidetag.mp3`}, {quoted: m});
-        await conn.sendMessage(m.chat, {text: mensajeFinal, mentions: users}, {quoted: m});
-    } else if (m.message.stickerMessage) {
-        const mediax = await m.download();
-        await conn.sendMessage(m.chat, {sticker: mediax, mentions: users}, {quoted: m});
-        await conn.sendMessage(m.chat, {text: mensajeFinal, mentions: users}, {quoted: m});
-    } else if (m.message.documentMessage) {
-        const mediax = await m.download();
-        await conn.sendMessage(m.chat, {document: mediax, mentions: users, mimetype: m.message.documentMessage.mimetype, fileName: m.message.documentMessage.fileName || 'Hidetag_document', caption: mensajeFinal}, {quoted: m});
-    } else if (m.quoted) {
-        const quoted = m.quoted;
-        const mime = (quoted.msg || quoted).mimetype || '';
-        const isMedia = /image|video|sticker|audio|document/.test(mime);
 
-        if ((isMedia && quoted.mtype === 'imageMessage')) {
-            const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {image: mediax, mentions: users, caption: mensajeFinal}, {quoted: m});
-        } else if ((isMedia && quoted.mtype === 'videoMessage')) {
-            const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {video: mediax, mentions: users, mimetype: 'video/mp4', caption: mensajeFinal}, {quoted: m});
-        } else if ((isMedia && quoted.mtype === 'audioMessage')) {
-            const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {audio: mediax, mentions: users, mimetype: 'audio/mpeg', fileName: `Hidetag.mp3`}, {quoted: m});
-            await conn.sendMessage(m.chat, {text: mensajeFinal, mentions: users}, {quoted: m});
-        } else if ((isMedia && quoted.mtype === 'stickerMessage')) {
-            const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {sticker: mediax, mentions: users}, {quoted: m});
-            await conn.sendMessage(m.chat, {text: mensajeFinal, mentions: users}, {quoted: m});
-        } else if ((isMedia && quoted.mtype === 'documentMessage')) {
-            const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {document: mediax, mentions: users, mimetype: quoted.mimetype, fileName: quoted.fileName || 'Hidetag_document', caption: mensajeFinal}, {quoted: m});
-        } else {
-            await conn.sendMessage(m.chat, { text: mensajeFinal, mentions: users }, { quoted: m });
+    // Texto que va a llevar: lo que escribas, o el texto/caption de lo citado
+    let textoCitado = m.quoted?.text || m.quoted?.caption || m.quoted?.msg?.caption || ''
+    let base = text || textoCitado
+    let mensajeFinal = base ? `${base}\n\n> ${nombreGrupo}` : `> ${nombreGrupo}`
+
+    // Si respondes a algo, se copia tal cual sea lo que sea
+    if (m.quoted) {
+        try {
+            let qObj = await m.getQuotedObj()
+            let contenido = JSON.parse(JSON.stringify(qObj.message))
+
+            // Desenvolver mensajes temporales / ver una vez
+            contenido = desenvolver(contenido)
+            let tipo = Object.keys(contenido)[0]
+            let inner = contenido[tipo]
+
+            // Poner el texto y etiquetar a todos
+            if ('caption' in inner || /image|video|document/.test(tipo)) inner.caption = mensajeFinal
+            else if ('text' in inner) inner.text = mensajeFinal
+            else if (tipo === 'conversation') contenido[tipo] = mensajeFinal
+
+            if (typeof inner === 'object') {
+                inner.contextInfo = { ...(inner.contextInfo || {}), mentionedJid: users }
+            }
+
+            let msg = generateWAMessageFromContent(m.chat, contenido, { quoted: m, userJid: conn.user.id })
+            await conn.relayMessage(m.chat, msg.message, { messageId: msg.key.id })
+
+            // Sticker/audio/contacto/ubicación no llevan texto, se manda aparte
+            if (!('caption' in inner) && !('text' in inner) && tipo !== 'conversation') {
+                await conn.sendMessage(m.chat, { text: mensajeFinal, mentions: users }, { quoted: m })
+            }
+            return
+        } catch (e) {
+            console.log('Error n citado:', e.message)
+            // si falla la copia, cae al envío normal de abajo
         }
-    } else {
-        await conn.sendMessage(m.chat, { text: mensajeFinal, mentions: users }, { quoted: m});
     }
+
+    // Si mandas foto/video/etc con caption "n ..."
+    let tipoPropio = Object.keys(desenvolver(JSON.parse(JSON.stringify(m.message || {}))))[0] || ''
+    if (/image|video|audio|sticker|document/.test(tipoPropio)) {
+        try {
+            let contenido = desenvolver(JSON.parse(JSON.stringify(m.message)))
+            let tipo = Object.keys(contenido)[0]
+            let inner = contenido[tipo]
+            if ('caption' in inner || /image|video|document/.test(tipo)) inner.caption = mensajeFinal
+            inner.contextInfo = { ...(inner.contextInfo || {}), mentionedJid: users }
+            let msg = generateWAMessageFromContent(m.chat, contenido, { quoted: m, userJid: conn.user.id })
+            await conn.relayMessage(m.chat, msg.message, { messageId: msg.key.id })
+            if (!('caption' in inner)) {
+                await conn.sendMessage(m.chat, { text: mensajeFinal, mentions: users }, { quoted: m })
+            }
+            return
+        } catch (e) {
+            console.log('Error n propio:', e.message)
+        }
+    }
+
+    // Texto normal
+    await conn.sendMessage(m.chat, { text: mensajeFinal, mentions: users }, { quoted: m })
 };
+
+function desenvolver(contenido) {
+    let tipo = Object.keys(contenido || {})[0]
+    if (tipo === 'ephemeralMessage' || tipo === 'viewOnceMessage' || tipo === 'viewOnceMessageV2' || tipo === 'viewOnceMessageV2Extension') {
+        return desenvolver(contenido[tipo].message)
+    }
+    return contenido
+}
 
 handler.help = ['hidetag'];
 handler.tags = ['group'];
