@@ -1,10 +1,15 @@
 import {generateWAMessageFromContent} from "baileys";
 import * as fs from 'fs';
 
-const handler = async (m, {conn, text, participants, isOwner, isAdmin}) => {
-    if (!isAdmin && !isOwner) return m.reply('❌ Solo admins o el owner pueden usar este comando')
+const handler = async (m, {conn, text: textoOriginal, participants, isOwner, isAdmin, groupMetadata}) => {
+    // Solo admins y owner, a los demás los ignora en silencio
+    if (!isAdmin && !isOwner) return
 
-    // Revisar si el bot es admin, reconociendo JID y LID
+    // Quitar la palabra n/tag/notificar/notify del inicio
+    let text = (m.text || '').replace(/^(n|notificar|notify|tag)\s*/i, '').trim()
+    // Si viene como caption de foto/video, el texto ya viene limpio
+    if (!text && textoOriginal) text = textoOriginal.replace(/^(n|notificar|notify|tag)\s*/i, '').trim()
+
     let botJid = conn.decodeJid(conn.user.id)
     let botLid = conn.user.lid ? conn.decodeJid(conn.user.lid) : null
     let botParticipant = participants.find(p => {
@@ -13,6 +18,12 @@ const handler = async (m, {conn, text, participants, isOwner, isAdmin}) => {
         return id === botJid || id === botLid || lid === botJid || lid === botLid
     })
     if (!botParticipant?.admin) return m.reply('[ ℹ️ ] Para utilizar este comando es necesario que el bot sea administrador del grupo.')
+
+    let nombreGrupo = groupMetadata?.subject
+    if (!nombreGrupo) {
+        try { nombreGrupo = (await conn.groupMetadata(m.chat)).subject } catch { nombreGrupo = 'Grupo' }
+    }
+    let pieGrupo = `\n\n📌 *Grupo:* ${nombreGrupo}`
 
     const idioma = global.db.data.users[m.sender]?.language || global.defaultLenguaje;
     const _translate = JSON.parse(fs.readFileSync(`./src/languages/${idioma}.json`))
@@ -24,40 +35,40 @@ const handler = async (m, {conn, text, participants, isOwner, isAdmin}) => {
         try {
             const q = m.quoted ? m.quoted : m || m.text || m.sender;
             const c = m.quoted ? await m.getQuotedObj() : m.msg || m.text || m.sender;
-            const msg = conn.cMod(m.chat, generateWAMessageFromContent(m.chat, {[m.quoted ? q.mtype : 'extendedTextMessage']: m.quoted ? c.message[q.mtype] : {text: '' || c}}, {quoted: m, userJid: conn.user.id}), text || q.text, conn.user.jid, {mentions: users});
+            const msg = conn.cMod(m.chat, generateWAMessageFromContent(m.chat, {[m.quoted ? q.mtype : 'extendedTextMessage']: m.quoted ? c.message[q.mtype] : {text: '' || c}}, {quoted: m, userJid: conn.user.id}), (text || q.text || '') + pieGrupo, conn.user.jid, {mentions: users});
             await conn.relayMessage(m.chat, msg.message, {messageId: msg.key.id});
             return;
         } catch {
         }
     }
     
-    const more = String.fromCharCode(8206);
-    const masss = more.repeat(850);
     let htextos = text;
     if (!htextos) {
         if (m.message.imageMessage?.caption) {
-            htextos = m.message.imageMessage.caption.replace(/^\.\w+\s*/, '');
+            htextos = m.message.imageMessage.caption.replace(/^(n|notificar|notify|tag)\s*/i, '');
         } else if (m.message.videoMessage?.caption) {
-            htextos = m.message.videoMessage.caption.replace(/^\.\w+\s*/, '');
+            htextos = m.message.videoMessage.caption.replace(/^(n|notificar|notify|tag)\s*/i, '');
         } else {
             htextos = tradutor.texto1;
         }
     }
     if (m.message.imageMessage) {
         const mediax = await m.download();
-        await conn.sendMessage(m.chat, {image: mediax, mentions: users, caption: htextos}, {quoted: m});
+        await conn.sendMessage(m.chat, {image: mediax, mentions: users, caption: htextos + pieGrupo}, {quoted: m});
     } else if (m.message.videoMessage) {
         const mediax = await m.download();
-        await conn.sendMessage(m.chat, {video: mediax, mentions: users, mimetype: 'video/mp4', caption: htextos}, {quoted: m});
+        await conn.sendMessage(m.chat, {video: mediax, mentions: users, mimetype: 'video/mp4', caption: htextos + pieGrupo}, {quoted: m});
     } else if (m.message.audioMessage) {
         const mediax = await m.download();
         await conn.sendMessage(m.chat, {audio: mediax, mentions: users, mimetype: 'audio/mpeg', fileName: `Hidetag.mp3`}, {quoted: m});
+        await conn.sendMessage(m.chat, {text: htextos + pieGrupo, mentions: users}, {quoted: m});
     } else if (m.message.stickerMessage) {
         const mediax = await m.download();
         await conn.sendMessage(m.chat, {sticker: mediax, mentions: users}, {quoted: m});
+        await conn.sendMessage(m.chat, {text: htextos + pieGrupo, mentions: users}, {quoted: m});
     } else if (m.message.documentMessage) {
         const mediax = await m.download();
-        await conn.sendMessage(m.chat, {document: mediax, mentions: users, mimetype: m.message.documentMessage.mimetype, fileName: m.message.documentMessage.fileName || 'Hidetag_document', caption: htextos}, {quoted: m});
+        await conn.sendMessage(m.chat, {document: mediax, mentions: users, mimetype: m.message.documentMessage.mimetype, fileName: m.message.documentMessage.fileName || 'Hidetag_document', caption: htextos + pieGrupo}, {quoted: m});
     } else if (m.quoted) {
         const quoted = m.quoted;
         const mime = (quoted.msg || quoted).mimetype || '';
@@ -75,30 +86,33 @@ const handler = async (m, {conn, text, participants, isOwner, isAdmin}) => {
         }
         if ((isMedia && quoted.mtype === 'imageMessage')) {
             const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {image: mediax, mentions: users, caption: htextos}, {quoted: m});
+            await conn.sendMessage(m.chat, {image: mediax, mentions: users, caption: htextos + pieGrupo}, {quoted: m});
         } else if ((isMedia && quoted.mtype === 'videoMessage')) {
             const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {video: mediax, mentions: users, mimetype: 'video/mp4', caption: htextos}, {quoted: m});
+            await conn.sendMessage(m.chat, {video: mediax, mentions: users, mimetype: 'video/mp4', caption: htextos + pieGrupo}, {quoted: m});
         } else if ((isMedia && quoted.mtype === 'audioMessage')) {
             const mediax = await quoted.download?.();
             await conn.sendMessage(m.chat, {audio: mediax, mentions: users, mimetype: 'audio/mpeg', fileName: `Hidetag.mp3`}, {quoted: m});
+            await conn.sendMessage(m.chat, {text: htextos + pieGrupo, mentions: users}, {quoted: m});
         } else if ((isMedia && quoted.mtype === 'stickerMessage')) {
             const mediax = await quoted.download?.();
             await conn.sendMessage(m.chat, {sticker: mediax, mentions: users}, {quoted: m});
+            await conn.sendMessage(m.chat, {text: htextos + pieGrupo, mentions: users}, {quoted: m});
         } else if ((isMedia && quoted.mtype === 'documentMessage')) {
             const mediax = await quoted.download?.();
-            await conn.sendMessage(m.chat, {document: mediax, mentions: users, mimetype: quoted.mimetype, fileName: quoted.fileName || 'Hidetag_document', caption: htextos}, {quoted: m});
+            await conn.sendMessage(m.chat, {document: mediax, mentions: users, mimetype: quoted.mimetype, fileName: quoted.fileName || 'Hidetag_document', caption: htextos + pieGrupo}, {quoted: m});
         } else {
-        await conn.sendMessage(m.chat, { text: htextos, mentions: users }, { quoted: m });
+        await conn.sendMessage(m.chat, { text: htextos + pieGrupo, mentions: users }, { quoted: m });
         }
     } else {
-        await conn.sendMessage(m.chat, { text: htextos, mentions: users }, { quoted: m});
+        await conn.sendMessage(m.chat, { text: htextos + pieGrupo, mentions: users }, { quoted: m});
     }
 };
 
 handler.help = ['hidetag'];
 handler.tags = ['group'];
-handler.command = /^(n|notificar|notify|tag)$/i;
+// Sin punto: n, tag, notificar, notify al inicio del mensaje
+handler.customPrefix = /^(n|notificar|notify|tag)(\s+|$)/i;
+handler.command = new RegExp;
 handler.group = true;
-// NO pongas handler.botAdmin, ese es el que está bugueado
 export default handler;
