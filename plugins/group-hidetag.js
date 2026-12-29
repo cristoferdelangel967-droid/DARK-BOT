@@ -22,23 +22,22 @@ const handler = async (m, {conn, text: textoOriginal, participants, isOwner, isA
 
     const users = participants.map((u) => conn.decodeJid(u.id));
 
-    // Texto que va a llevar: lo que escribas, o el texto/caption de lo citado
-    let textoCitado = m.quoted?.text || m.quoted?.caption || m.quoted?.msg?.caption || ''
-    let base = text || textoCitado
+    let textoCitado = (m.quoted?.text || m.quoted?.caption || m.quoted?.msg?.caption || '').trim()
+
+    // Los dos textos separados, sin repetir si son iguales
+    let base = ''
+    if (textoCitado && text && textoCitado !== text) base = `${textoCitado}\n\n\n${text}`
+    else base = text || textoCitado
+
     let mensajeFinal = base ? `${base}\n\n> ${nombreGrupo}` : `> ${nombreGrupo}`
 
-    // Si respondes a algo, se copia tal cual sea lo que sea
     if (m.quoted) {
         try {
             let qObj = await m.getQuotedObj()
-            let contenido = JSON.parse(JSON.stringify(qObj.message))
-
-            // Desenvolver mensajes temporales / ver una vez
-            contenido = desenvolver(contenido)
+            let contenido = desenvolver(JSON.parse(JSON.stringify(qObj.message)))
             let tipo = Object.keys(contenido)[0]
             let inner = contenido[tipo]
 
-            // Poner el texto y etiquetar a todos
             if ('caption' in inner || /image|video|document/.test(tipo)) inner.caption = mensajeFinal
             else if ('text' in inner) inner.text = mensajeFinal
             else if (tipo === 'conversation') contenido[tipo] = mensajeFinal
@@ -50,18 +49,15 @@ const handler = async (m, {conn, text: textoOriginal, participants, isOwner, isA
             let msg = generateWAMessageFromContent(m.chat, contenido, { quoted: m, userJid: conn.user.id })
             await conn.relayMessage(m.chat, msg.message, { messageId: msg.key.id })
 
-            // Sticker/audio/contacto/ubicación no llevan texto, se manda aparte
             if (!('caption' in inner) && !('text' in inner) && tipo !== 'conversation') {
                 await conn.sendMessage(m.chat, { text: mensajeFinal, mentions: users }, { quoted: m })
             }
             return
         } catch (e) {
             console.log('Error n citado:', e.message)
-            // si falla la copia, cae al envío normal de abajo
         }
     }
 
-    // Si mandas foto/video/etc con caption "n ..."
     let tipoPropio = Object.keys(desenvolver(JSON.parse(JSON.stringify(m.message || {}))))[0] || ''
     if (/image|video|audio|sticker|document/.test(tipoPropio)) {
         try {
@@ -81,7 +77,6 @@ const handler = async (m, {conn, text: textoOriginal, participants, isOwner, isA
         }
     }
 
-    // Texto normal
     await conn.sendMessage(m.chat, { text: mensajeFinal, mentions: users }, { quoted: m })
 };
 
