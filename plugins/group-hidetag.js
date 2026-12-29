@@ -21,7 +21,7 @@ const handler = async (m, {conn, text: textoOriginal, participants, isOwner, isA
         try { nombreGrupo = (await conn.groupMetadata(m.chat)).subject } catch { nombreGrupo = 'Grupo' }
     }
 
-    let mensajeFinal = text ? `${text}\n\n${nombreGrupo}` : `${nombreGrupo}`
+    let mensajeFinal = text ? `${text}\n\n> ${nombreGrupo}` : `> ${nombreGrupo}`
 
     const users = participants.map((u) => conn.decodeJid(u.id));
     const isDocumentMessage = m.message.documentMessage || (m.quoted && m.quoted.mtype === 'documentMessage');
