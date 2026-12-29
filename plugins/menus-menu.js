@@ -7,7 +7,6 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
         try {
             _translate = JSON.parse(await fs.readFile(`./src/languages/${idioma}/${m.plugin}.json`));
         } catch {
-            // El menú por idioma no existe en todos los idiomas: usar el de español.
             _translate = JSON.parse(await fs.readFile(`./src/languages/es/${m.plugin}.json`));
         }
         const tradutor = _translate.plugins.menu;
@@ -16,11 +15,17 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
         const username = '@' + m.sender.split('@')[0];
         if (usedPrefix == 'a' || usedPrefix == 'A') return;
 
+        // Con punto o sin punto: si escribió "menu" a secas, el
+        // usedPrefix llega como "menu" (o vacío) y la lista salía
+        // "menumenuaudios". Se deja el prefijo que usó, o "." si no usó.
+        const primerCaracter = (m.text || '').trim().charAt(0);
+        usedPrefix = ['.', '/', '!', '#'].includes(primerCaracter) ? primerCaracter : '.';
+
         const more = String.fromCharCode(8206);
-        const readMore = more.repeat(4001); 
-            
+        const readMore = more.repeat(4001);
+
         const d = new Date(new Date().getTime() + 3600000);
-        
+
         const localeMap = {
             'es': 'es-ES',
             'en': 'en-US',
@@ -29,9 +34,9 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
             'pt-br': 'pt-BR',
             'ru': 'ru-RU'
         };
-        
+
         const locale = localeMap[idioma.toLowerCase()] || 'es-ES';
-        
+
         let week, date;
         try {
             week = d.toLocaleDateString(locale, { weekday: 'long' });
@@ -40,26 +45,16 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
             week = d.toLocaleDateString('es-ES', { weekday: 'long' });
             date = d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
         }
-        
-        // El uptime es el de ESTA conexión, no el del proceso: el bot
-        // principal y los sub-bots comparten proceso, así que con
-        // process.uptime() todos mostraban lo mismo. Los sub-bots
-        // guardan su inicio en conn.uptime; el principal usa el
-        // uptime del proceso (que es el suyo).
+
         const _uptime = conn.uptime ? Date.now() - new Date(conn.uptime).getTime() : process.uptime() * 1000;
         const uptime = clockString(_uptime);
 
-        // Principal o sub-bot: la etiqueta del menú, con el número
-        // del sub-bot para distinguirlo del principal.
         const isSubBot = conn.user?.jid && global.conn?.user?.jid && conn.user.jid !== global.conn.user.jid;
         const botNumber = conn.user?.jid?.split('@')[0] || '';
         const botType = isSubBot
             ? (tradutor.bot_type_sub || 'Sub-bot') + (botNumber ? ' • +' + botNumber : '')
             : (tradutor.bot_type_main || 'Bot principal');
 
-        // Personalización por sub-bot (Serbot Fase 3): nombre, texto e
-        // imagen del menú propios, sin afectar al principal ni a los
-        // demás sub-bots. La config vive en ./jadibts/<número>/.
         let subConfig = null;
         if (isSubBot) {
             try {
@@ -72,7 +67,7 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
         const rtotal = Object.keys(global.db.data.users).length || '0';
 
         const tags = tradutor.tags || {};
-        
+
         const extrasCommands = {
             'info': [
                 `${usedPrefix}menuaudios`,
@@ -281,7 +276,7 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
                 .replace('@botname', botName)
                 .replace('@rtotal', rtotal)
                 .replace('@rtotalreg', rtotalreg),
-            
+
             user_info: '\n' + (tradutor.user_info || '')
                 .replace('@level', level)
                 .replace('@exp', exp)
@@ -289,28 +284,19 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
                 .replace('@limit', limit)
                 .replace('@money', money)
                 .replace('@joincount', joincount)
-                .replace('@premium', user.premiumTime > 0 ? 
-                    (tradutor.premium?.yes || '✅') : 
+                .replace('@premium', user.premiumTime > 0 ?
+                    (tradutor.premium?.yes || '✅') :
                     (isPrems ? (tradutor.premium?.yes || '✅') : (tradutor.premium?.no || '❌'))),
-            
+
             header: (tradutor.section_header).replace('@category', '%category'),
             body: (tradutor.command_item).replace('@cmd', '%cmd').replace('@islimit', '%islimit'),
             footer: tradutor.section_footer,
             after: ''
         };
 
-        // Comandos base que tienen variante con uso en extras (p. ej.
-        // "enable welcome", "gdrive <url>"). Para esos, la entrada
-        // simple del automático no se muestra: la variante con uso la
-        // reemplaza, así el comando sale una sola vez y con su uso.
-        // Las banderas (--code) y las notas entre paréntesis
-        // ("bot (sin prefijo)") no cuentan como variante con uso:
-        // se conservan junto al comando.
         const usageBases = new Set();
         for (const list of Object.values(extrasCommands)) {
             for (const extraCmd of list) {
-                // Los extras traen el prefijo (".gdrive <url>"): quitarlo
-                // para comparar con el help, que no lo trae ("gdrive").
                 const firstToken = extraCmd.split(' ')[0];
                 let baseCmd = firstToken;
                 if (baseCmd.startsWith(usedPrefix)) baseCmd = baseCmd.slice(usedPrefix.length);
@@ -323,10 +309,8 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
 
         let help = Object.values(global.plugins).filter(plugin => !plugin.disabled).map(plugin => {
             let pluginHelp = Array.isArray(plugin.help) ? plugin.help : [plugin.help];
-            // Quitar la entrada simple si hay variante con uso en extras.
             pluginHelp = pluginHelp.filter(h => {
                 if (!h || typeof h !== 'string') return false;
-                // Si el help ya trae uso (<...> o espacio), se conserva.
                 if (h.includes('<') || h.includes(' ')) return true;
                 return !usageBases.has(h.split(' ')[0]);
             });
@@ -373,11 +357,6 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
                         });
                     });
 
-                    // Un extra se quita si es el comando simple
-                    // (sin uso) y ya está en el automático, o si es
-                    // idéntico a una línea del automático (mismo uso).
-                    // Las variantes con uso, las banderas (--code) y las
-                    // notas ("bot (sin prefijo)") se conservan siempre.
                     let filteredExtras = extrasCommands[tag].filter(extraCmd => {
                         let baseCmd = extraCmd.split(' ')[0];
                         let rest = extraCmd.slice(baseCmd.length).trim();
@@ -410,15 +389,13 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
             me: await conn.getName(conn.user.jid),
             name: await conn.getName(m.sender)
         };
-        
+
         text = text.replace(new RegExp(`%(${Object.keys(replace).sort((a, b) => b.length - a.length).join`|`})`, 'g'), (_, name) => '' + replace[name]);
 
         let pp;
         const imageMap = {'es': global.imagen1, 'en': global.imagen4, 'ar': global.imagen5 };
-        
+
         pp = imageMap[idioma.toLowerCase()] || global.imagen1;
-        // Imagen propia del sub-bot (Serbot Fase 3): si tiene una,
-        // el menú sale con esa foto en vez de la del bot principal.
         if (subConfig?.menuImage) {
             try {
                 const { getSubBotMenuImage } = await import('../src/libraries/subbotConfig.js');
@@ -436,7 +413,9 @@ const handler = async (m, { conn, usedPrefix, __dirname, isPrems }) => {
 
 handler.help = ['menu'];
 handler.tags = ['info'];
-handler.command = /^(menu|help|comandos|commands|cmd|cmds)$/i;
+// Sin punto solo "menu", los demás con punto: .help / .comandos / .cmd
+handler.customPrefix = /^(?:[./!#](?:menu|menú|help|comandos|commands|cmd|cmds)|menu)(\s+|$)/i;
+handler.command = new RegExp;
 export default handler;
 
 function clockString(ms) {
