@@ -1,49 +1,114 @@
 import fs from 'fs';
+import os from 'node:os';
+import path from 'node:path';
+import youtubedl from 'youtube-dl-exec';
 import { resolveMedia, pickFormat, downloadToBuffer, MAX_VIDEO_BYTES } from '../src/libraries/omdown.js';
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+// Link corto (share/r/..., share/v/..., fb.watch) -> link real del video
+async function expandirLink(link) {
+    try {
+        const res = await fetch(link, {
+            headers: { 'User-Agent': UA },
+            redirect: 'follow',
+            signal: AbortSignal.timeout(30000)
+        });
+        return res.url || link;
+    } catch {
+        return link;
+    }
+}
+
+async function descargarDirecto(url) {
+    const res = await fetch(url, {
+        headers: { 'User-Agent': UA, 'Referer': 'https://www.facebook.com/' },
+        signal: AbortSignal.timeout(300000)
+    });
+    if (!res.ok) throw new Error(`Descarga directa HTTP ${res.status}`);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (!buffer.length) throw new Error('El video se descargó vacío');
+    return buffer;
+}
+
+// Respaldo con yt-dlp cuando omdown da 403
+async function descargarConYtDlp(link) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-'));
+    try {
+        await youtubedl(link, {
+            format: 'best[height<=720][ext=mp4]/best[ext=mp4]/best',
+            output: path.join(dir, 'video.%(ext)s'),
+            noPlaylist: true, noWarnings: true, quiet: true,
+        }, { timeout: 180000, killSignal: 'SIGKILL' });
+        const file = fs.readdirSync(dir).map(f => path.join(dir, f)).find(f => fs.statSync(f).isFile());
+        if (!file) throw new Error('yt-dlp no dejó archivo');
+        return fs.readFileSync(file);
+    } finally {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    }
+}
 
 let handler = async (m, { args, conn, text, usedPrefix, command }) => {
     const idioma = global.db.data.users[m.sender]?.language || global.defaultLenguaje || 'es';
     const _translate = JSON.parse(fs.readFileSync(`./src/languages/${idioma}.json`));
     const tradutor = _translate.plugins.descargas_facebook;
 
-    // Sacar el link aunque venga con texto alrededor
-    const link = (text || '').match(/https?:\/\/[^\s]+/)?.[0];
+    let link = (text || '').match(/https?:\/\/[^\s]+/)?.[0];
     if (!link) throw `_*${tradutor.texto1[0]}*_\n\n*${tradutor.texto1[1]}*\n\n*${tradutor.texto1[2]}* ${usedPrefix + command} https://www.facebook.com/share/v/1E5R3gRuHk/`;
 
     try {
-        const resolved = await resolveMedia(link);
-        // Los datos pueden venir en resolved.data o directo en resolved
-        const data = resolved?.data || resolved || {};
-        const format = pickFormat(data, 'video') || pickFormat(resolved, 'video');
+        link = await expandirLink(link);
+        console.log('Facebook link final:', link);
 
-        if (!format) {
-            const slides = data.slides || resolved?.slides || data.images || [];
-            if (!slides.length) return await conn.sendMessage(m.chat, { text: '*[ ❌ ] No se encontraron enlaces de descarga.*' }, { quoted: m });
-            for (const slide of slides.slice(0, 10)) {
-                const media = typeof slide === 'string' ? slide : (slide.url || slide.previewUrl || slide.thumbnailUrl || slide.src);
-                if (!media) continue;
-                try {
-                    await conn.sendMessage(m.chat, { image: { url: media }, caption: `*[📥] Facebook Downloader*` }, { quoted: m });
-                } catch (err) {
-                    console.log(`Error enviando ${media}:`, err.message);
+        let buffer = null;
+        let ultimoError = null;
+
+        // 1º omdown, con reintento por si es límite momentáneo
+        for (let intento = 0; intento < 2 && !buffer; intento++) {
+            try {
+                if (intento) await new Promise(r => setTimeout(r, 3000));
+                const resolved = await resolveMedia(link);
+                const data = resolved?.data || resolved || {};
+                const format = pickFormat(data, 'video') || pickFormat(resolved, 'video');
+
+                if (!format) {
+                    const slides = data.slides || resolved?.slides || data.images || [];
+                    if (slides.length) {
+                        for (const slide of slides.slice(0, 10)) {
+                            const media = typeof slide === 'string' ? slide : (slide.url || slide.previewUrl || slide.thumbnailUrl || slide.src);
+                            if (!media) continue;
+                            try {
+                                await conn.sendMessage(m.chat, { image: { url: media }, caption: `*[📥] Facebook Downloader*` }, { quoted: m });
+                            } catch (err) {
+                                console.log(`Error enviando ${media}:`, err.message);
+                            }
+                        }
+                        return;
+                    }
+                    throw new Error('Omdown no devolvió video');
                 }
+
+                try {
+                    buffer = await downloadToBuffer(resolved, format, MAX_VIDEO_BYTES);
+                } catch (e) {
+                    const urlDirecta = format.url || format.downloadUrl || format.src || format.link;
+                    if (!urlDirecta) throw e;
+                    buffer = await descargarDirecto(urlDirecta);
+                }
+            } catch (e) {
+                ultimoError = e;
+                console.log(`Omdown intento ${intento + 1} falló:`, e.message);
             }
-            return;
         }
 
-        let buffer;
-        try {
-            buffer = await downloadToBuffer(resolved, format, MAX_VIDEO_BYTES);
-        } catch (e) {
-            console.log('downloadToBuffer falló, descarga directa:', e.message);
-            const urlDirecta = format.url || format.downloadUrl || format.src || format.link;
-            if (!urlDirecta) throw e;
-            const res = await fetch(urlDirecta, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' },
-                signal: AbortSignal.timeout(300000)
-            });
-            if (!res.ok) throw new Error(`Descarga directa HTTP ${res.status}`);
-            buffer = Buffer.from(await res.arrayBuffer());
+        // 2º yt-dlp si omdown sigue en 403
+        if (!buffer) {
+            try {
+                buffer = await descargarConYtDlp(link);
+            } catch (e) {
+                console.log('yt-dlp (facebook) falló:', e.message);
+                throw ultimoError || e;
+            }
         }
 
         if (!buffer?.length) throw new Error('El video se descargó vacío');
