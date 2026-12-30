@@ -50,4 +50,25 @@ let handler = async (m, { conn, args, usedPrefix, isOwner, isROwner }) => {
   // Si ya pediste entrar y está pendiente, te aprueba
   let aprobado = await conn.groupRequestParticipantsUpdate(jid, [miJid], 'approve').catch(() => null)
   if (String(aprobado?.[0]?.status) === '200') {
-    return m.reply(`✅ Te aprobé la entrada
+    return m.reply(`✅ Te aprobé la entrada a *${nombre}*`)
+  }
+
+  // Intentar agregarte directo
+  let resultado = await conn.groupParticipantsUpdate(jid, [miJid], 'add').catch(() => null)
+  let status = String(resultado?.[0]?.status || '')
+
+  if (status === '200') return m.reply(`✅ Ya te metí a *${nombre}*`)
+
+  // 403 = tu privacidad no deja que te agreguen, 408 = quedó pendiente de aprobación
+  let linkCodigo = await conn.groupInviteCode(jid).catch(() => null)
+  if (linkCodigo) {
+    return m.reply(`⚠️ No te pude agregar directo${status === '403' ? ' por tu privacidad' : ''}, entra con el link:\nhttps://chat.whatsapp.com/${linkCodigo}\n\nSi pide aprobación, vuelve a poner *${usedPrefix}entrargrupo ${args[0]}* y te apruebo`)
+  }
+  return m.reply(`❌ No se pudo entrar a *${nombre}* (status ${status || 'desconocido'})`)
+}
+
+handler.help = ['entrargrupo']
+handler.tags = ['owner']
+handler.command = /^(entrargrupo|joingc|meteme)$/i
+
+export default handler
