@@ -28,9 +28,18 @@ let handler = async (m, { conn, args, usedPrefix, isOwner, isROwner }) => {
   if (!metadata) return m.reply('❌ No pude leer ese grupo, chance el bot ya no está ahí')
 
   let participantes = metadata.participants || []
-  let botId = conn.decodeJid?.(conn.user.id) || conn.user.id
-  let botEsAdmin = participantes.some(p => (conn.decodeJid?.(p.id) || p.id) === botId && p.admin)
-  let yaEstas = participantes.some(p => phoneOf(conn.resolveUser?.(p.id)?.jid || p.id) === phoneOf(miJid))
+
+  // Sacar el número real de un participante aunque venga como LID
+  const numeroDe = (p) => phoneOf(
+    p.phoneNumber ||
+    conn.resolveUser?.(p.id)?.jid ||
+    p.jid ||
+    p.id
+  )
+
+  let botNumero = phoneOf(conn.user.id)
+  let botEsAdmin = participantes.some(p => numeroDe(p) === botNumero && p.admin)
+  let yaEstas = participantes.some(p => numeroDe(p) === phoneOf(miJid))
 
   if (yaEstas) return m.reply(`Ya estás en *${nombre}*`)
 
@@ -40,26 +49,5 @@ let handler = async (m, { conn, args, usedPrefix, isOwner, isROwner }) => {
 
   // Si ya pediste entrar y está pendiente, te aprueba
   let aprobado = await conn.groupRequestParticipantsUpdate(jid, [miJid], 'approve').catch(() => null)
-  if (aprobado?.[0]?.status === '200' || aprobado?.[0]?.status === 200) {
-    return m.reply(`✅ Te aprobé la entrada a *${nombre}*`)
-  }
-
-  // Intentar agregarte directo
-  let resultado = await conn.groupParticipantsUpdate(jid, [miJid], 'add').catch(() => null)
-  let status = String(resultado?.[0]?.status || '')
-
-  if (status === '200') return m.reply(`✅ Ya te metí a *${nombre}*`)
-
-  // 403 = tu privacidad no deja que te agreguen, 408 = quedó pendiente de aprobación
-  let linkCodigo = await conn.groupInviteCode(jid).catch(() => null)
-  if (linkCodigo) {
-    return m.reply(`⚠️ No te pude agregar directo${status === '403' ? ' por tu privacidad' : ''}, entra con el link:\nhttps://chat.whatsapp.com/${linkCodigo}\n\nSi pide aprobación, vuelve a poner *${usedPrefix}entrargrupo ${args[0]}* y te apruebo`)
-  }
-  return m.reply(`❌ No se pudo entrar a *${nombre}* (status ${status || 'desconocido'})`)
-}
-
-handler.help = ['entrargrupo']
-handler.tags = ['owner']
-handler.command = /^(entrargrupo|joingc|meteme)$/i
-
-export default handler
+  if (String(aprobado?.[0]?.status) === '200') {
+    return m.reply(`✅ Te aprobé la entrada
